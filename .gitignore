@@ -1,0 +1,5 @@
+bin/frida-inject
+out/
+hooks-src/node_modules/
+tool/build/
+*.class

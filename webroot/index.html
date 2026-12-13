@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Magic 8 Pro Mods</title>
+<style>
+  :root { --bg:#0e0f12; --card:#181a1f; --line:#262931; --text:#eceef2; --dim:#9aa0ac; --accent:#7cc4ff; --warn:#ffb86b; --bad:#ff7a7a; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f4f5f7; --card:#fff; --line:#e3e5ea; --text:#15171c; --dim:#5d6370; --accent:#0a6fd1; --warn:#b5660a; --bad:#c62828; } }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:calc(env(safe-area-inset-top) + 20px) 16px 40px; background:var(--bg); color:var(--text);
+         font:15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .sub { color:var(--dim); margin:0 0 18px; font-size:13px; }
+  h2 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:22px 4px 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; overflow:hidden; }
+  .row { display:flex; align-items:center; gap:12px; padding:13px 14px; border-top:1px solid var(--line); }
+  .row:first-child { border-top:0; }
+  .txt { flex:1; min-width:0; }
+  .name { font-weight:600; }
+  .desc { color:var(--dim); font-size:13px; }
+  .state { font-size:12px; color:var(--accent); margin-top:2px; }
+  .state.bad { color:var(--bad); }
+  .sw { position:relative; width:46px; height:28px; flex:none; }
+  .sw input { opacity:0; width:0; height:0; }
+  .sw span { position:absolute; inset:0; border-radius:14px; background:var(--line); transition:.2s; }
+  .sw span::after { content:""; position:absolute; left:3px; top:3px; width:22px; height:22px; border-radius:50%; background:#fff; transition:.2s; }
+  .sw input:checked + span { background:var(--accent); }
+  .sw input:checked + span::after { transform:translateX(18px); }
+  .sw input:disabled + span { opacity:.5; }
+  .note { margin:10px 4px 0; font-size:12px; color:var(--warn); }
+  button { width:100%; margin-top:10px; padding:12px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--text); font:inherit; }
+  pre { white-space:pre-wrap; word-break:break-word; font-size:12px; color:var(--dim); margin:0; padding:12px 14px; }
+</style>
+</head>
+<body>
+<h1>Magic 8 Pro Mods</h1>
+<p class="sub" id="sub">Everything starts off. Switch on only what you want; your choice is applied now and at every boot.</p>
+<div id="groups"></div>
+<p class="note" id="note" hidden></p>
+<h2>Watcher log</h2>
+<div class="card"><pre id="log">…</pre></div>
+<button id="apply">Re-apply everything that is on</button>
+
+<script>
+const MODS = "/system/bin/sh /data/adb/modules/m8p-mods/bin/mods";
+const GROUPS = [
+  ["Look & feel", ["ccblur", "props"]],
+  ["Camera", ["arri", "frontcam", "beauty", "lut"]],
+  ["Gallery & AI", ["gallery", "glog", "logc3sw", "yoyo", "hiboard"]],
+  ["Sound & network", ["bass", "game", "shizuku"]],
+];
+const TITLES = { ccblur:"Control-centre glass", props:"Hidden features", arri:"ARRI CINEMA / LogC3", frontcam:"Front camera boost",
+  beauty:"Beauty filter off", lut:"Custom LUTs", gallery:"Gallery AI extras", glog:"Edit 60 fps LOG", logc3sw:"LOG editing LUTs",
+  yoyo:"YOYO photo tools", hiboard:"HiBoard China ID", bass:"Magic Bass everywhere", game:"Game-streaming Wi-Fi", shizuku:"Auto-start Shizuku" };
+
+// KernelSU WebUI bridge: ksu.exec(cmd, optionsJson, callbackName) -> callback(errno, stdout, stderr)
+let seq = 0;
+function sh(cmd) {
+  return new Promise(resolve => {
+    if (typeof ksu === "undefined") { resolve({ errno: 1, stdout: "", stderr: "not running inside the KernelSU manager" }); return; }
+    const cb = "m8p_cb_" + (++seq);
+    window[cb] = (errno, stdout, stderr) => { delete window[cb]; resolve({ errno, stdout, stderr }); };
+    ksu.exec(cmd, "{}", cb);
+  });
+}
+const toast = m => (typeof ksu !== "undefined" && ksu.toast) ? ksu.toast(m) : console.log(m);
+
+async function load() {
+  const [list, status, log] = await Promise.all([sh(MODS + " list"), sh(MODS + " status"), sh(MODS + " log 12")]);
+  if (list.errno) { document.getElementById("sub").textContent = "Could not run mods: " + list.stderr; return; }
+  const feats = {};
+  for (const l of list.stdout.split("\n")) {
+    const m = l.match(/^(\S+)\s+(ON|off)\s+(.*)$/); if (m) feats[m[1]] = { on: m[2] === "ON", desc: m[3], state: "" };
+  }
+  for (const l of status.stdout.split("\n")) {
+    const m = l.match(/^(\S+)\s+ON\s+(.*)$/); if (m && feats[m[1]]) feats[m[1]].state = m[2];
+    if (l.startsWith("watcher") && l.includes("untested")) {
+      const n = document.getElementById("note"); n.hidden = false;
+      n.textContent = "This firmware is not the tested one (BKQ-N49 11.0.0.135): SystemUI and camera hooks stay disabled unless allow_untested=1 is set in /data/adb/m8p-mods/mods.conf.";
+    }
+  }
+  const root = document.getElementById("groups"); root.textContent = "";
+  for (const [title, keys] of GROUPS) {
+    const h = document.createElement("h2"); h.textContent = title; root.appendChild(h);
+    const card = document.createElement("div"); card.className = "card";
+    for (const k of keys) {
+      const f = feats[k]; if (!f) continue;
+      const row = document.createElement("label"); row.className = "row";
+      const txt = document.createElement("div"); txt.className = "txt";
+      const name = document.createElement("div"); name.className = "name"; name.textContent = TITLES[k] || k;
+      const desc = document.createElement("div"); desc.className = "desc"; desc.textContent = f.desc;
+      txt.append(name, desc);
+      if (f.on && f.state) {
+        const st = document.createElement("div"); st.className = "state" + (/FAILED|NOT hooked|not mounted/.test(f.state) ? " bad" : "");
+        st.textContent = f.state; txt.appendChild(st);
+      }
+      const sw = document.createElement("span"); sw.className = "sw";
+      const box = document.createElement("input"); box.type = "checkbox"; box.checked = f.on;
+      box.onchange = () => toggle(k, box);
+      sw.append(box, document.createElement("span"));
+      row.append(txt, sw); card.appendChild(row);
+    }
+    root.appendChild(card);
+  }
+  document.getElementById("log").textContent = log.stdout.trim() || "(empty)";
+}
+
+async function toggle(key, box) {
+  box.disabled = true;
+  const r = await sh(`${MODS} ${box.checked ? "on" : "off"} ${key}`);
+  toast((r.stdout || r.stderr).trim().split("\n").pop() || "done");
+  box.disabled = false;
+  setTimeout(load, 1500);   // hooks attach a moment later
+}
+
+document.getElementById("apply").onclick = async e => {
+  e.target.disabled = true; const r = await sh(MODS + " apply"); toast(r.errno ? "apply failed" : "applied");
+  e.target.disabled = false; load();
+};
+load();
+</script>
+</body>
+</html>

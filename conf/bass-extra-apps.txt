@@ -1,0 +1,2 @@
+# Magic Bass, bass_mode=list: one package per line, optional type: music|movie|video|game|fps
+# com.spotify.music music

@@ -1,0 +1,10 @@
+{
+  "name": "m8p-mods-hooks",
+  "private": true,
+  "description": "Frida hook sources for m8p-mods (bundled into ../hooks by build.sh)",
+  "type": "module",
+  "devDependencies": {
+    "frida-compile": "19.1.0",
+    "frida-java-bridge": "7.1.0"
+  }
+}

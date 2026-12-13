@@ -1,0 +1,163 @@
+#!/system/bin/sh
+# mods - Magic 8 Pro mods (KernelSU / Magisk module). Run as root.
+#   mods                 status: what is on, mounted, hooked
+#   mods list            every feature with a one-line description
+#   mods on  <feature>…  switch features on  (saved; applied now and at every boot)
+#   mods off <feature>…  switch features off (saved; undone now where possible)
+#   mods apply           re-apply every enabled feature + restart the watcher
+#   mods log [N]         watcher log
+#   mods lut …           your own camera LUTs (mods lut help)
+#   mods bass refresh    rebuild the Magic Bass list (new apps installed)
+#   mods props revert    put every hidden-feature prop back to stock
+#   mods camreload       restart cameraserver so camera hooks reload (camera must be closed)
+#   mods stop            stop the watcher (live hooks stay until each process restarts)
+MODDIR=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+for _src in "$MODDIR"/lib/common.sh "$MODDIR"/lib/feat-*.sh "$MODDIR"/lib/hooks.sh; do . "$_src"; done
+[ "$(id -u)" = 0 ] || { echo "mods: run as root (su -c mods ...)"; exit 1; }
+load_conf
+
+FEATURES="ccblur arri frontcam yoyo glog hiboard gallery logc3sw lut beauty bass props game shizuku"   # logc3sw before lut
+HOOKS=" ccblur arri frontcam yoyo glog hiboard "
+
+describe() {
+  case $1 in
+    ccblur)   echo "control centre: tiles scroll under a soft frosted edge (SystemUI hook)" ;;
+    arri)     echo "stock camera: ARRI CINEMA / LogC3 mode + hidden modes (cameraserver hook)" ;;
+    frontcam) echo "3rd-party camera apps: front cam 30-60 fps, HQ denoise/sharpen, beauty off (cameraserver hook)" ;;
+    yoyo)     echo "YOYO AI Photo Agent: extra AI photo tools (YOYO hook)" ;;
+    glog)     echo "Gallery video editor: edit 60 fps LOG C3 clips (editor hook)" ;;
+    hiboard)  echo "HiBoard left screen: allow signing in with a Chinese HONOR ID" ;;
+    gallery)  echo "Gallery: Image-to-Video 2.0, live-photo eraser, live-photo collage" ;;
+    lut)      echo "camera: your own photo/video LUTs + ARRI looks catalog (mods lut help)" ;;
+    logc3sw)  echo "Gallery editor: LogC3 -> Rec709 / HLG LUTs it needs for LOG clips" ;;
+    beauty)   echo "front camera: Honor's beauty defaults set to 0 (all camera apps)" ;;
+    bass)     echo "Magic Bass for every app (or your list: bass_mode in mods.conf)" ;;
+    props)    echo "hidden feature switches: camera modes, eye tracking, call recording (props.conf)" ;;
+    game)     echo "low-latency Wi-Fi while a game-streaming app is in front" ;;
+    shizuku)  echo "start Shizuku as root if it is installed and not running" ;;
+    *) return 1 ;;
+  esac
+}
+
+set_conf() {  # key value - write the user's choice to $CONF
+  [ -f "$CONF" ] || printf '# your m8p-mods choices (1 = on, 0 = off) - edit with `mods on|off <feature>`\n' > "$CONF"
+  if grep -q "^$1=" "$CONF"; then sed -i "s/^$1=.*/$1=$2/" "$CONF"; else echo "$1=$2" >> "$CONF"; fi
+  eval "$1=$2"
+}
+
+# Feature code shares this shell's globals (loop variables like p, v, f, n...), so the dispatcher
+# always runs feature_on/feature_off in a subshell: ( feature_on x ). Its own variables start with _.
+feature_on() {
+  case "$HOOKS" in *" $1 "*) on_untested_note $1 ;; esac
+  case $1 in
+    gallery) gallery_on ;; lut) lut_on ;; logc3sw) logc3sw_on ;; beauty) beauty_on ;;
+    bass) bass_on ;; props) props_on ;; game) game_on ;; shizuku) shizuku_on ;;
+    ccblur) setprop debug.ccglass.state on ;;   # in case a live copy was switched off earlier
+    frontcam) setprop debug.frontcam.on 1 ;;
+  esac
+}
+feature_off() {
+  case $1 in
+    gallery) gallery_off ;; lut) lut_off ;; logc3sw) logc3sw_off ;; beauty) beauty_off ;;
+    bass) bass_off ;; props) props_revert >/dev/null ;; game) game_off ;;
+    ccblur) setprop debug.ccglass.state off ;;                  # glass removed at the next CC layout
+    yoyo) am force-stop com.hihonor.magicvoice ;; glog) am force-stop com.hihonor.videoeditor ;;
+    hiboard) am force-stop com.hihonor.hiboard ;;
+    frontcam) setprop debug.frontcam.on 0 ;;    # arri/frontcam: cameraserver reloaded after the watcher restart
+  esac
+}
+on_untested_note() {
+  case $1 in ccblur|arri|frontcam) ;; *) return ;; esac
+  tested_build || [ "${allow_untested:-0}" = 1 ] ||
+    echo "  note: $1 saved, but stays inactive on this untested firmware (allow_untested=1 in $CONF)"
+}
+
+apply_all() {
+  echo "mounts:"
+  for _ft in $FEATURES; do case "$HOOKS" in *" $_ft "*) continue ;; esac; on $_ft && ( feature_on $_ft ); done
+  echo "hooks:"
+  rm -f "$RUN/cc.trip" "$RUN/cs.trip"     # an explicit apply re-arms tripped auto-hooks
+  watcher_start
+}
+
+status() {
+  w=$(watcher_running && echo on || echo "OFF (mods apply)")
+  tested_build || w="$w  [untested firmware: SystemUI/camera hooks need allow_untested=1]"
+  echo "watcher   $w"
+  for _ft in $FEATURES; do
+    on $_ft || { printf '%-9s off\n' $_ft; continue; }
+    case $_ft in
+      ccblur)   s="SystemUI $(hook_state com.android.systemui)" ;;
+      arri|frontcam) s="cameraserver $(hook_state cameraserver)" ;;
+      yoyo)     s="YOYO $(hook_state com.hihonor.magicvoice) (hooked when opened)" ;;
+      glog)     s="video editor $(hook_state com.hihonor.videoeditor) (hooked when opened)" ;;
+      hiboard)  s="one-shot each time HiBoard starts" ;;
+      gallery)  s=$(gallery_status) ;; lut) s=$(lut_status) ;;
+      logc3sw)  s=$(mnt /odm/etc/camera/sw3dlut && echo mounted || echo "not mounted") ;;
+      beauty)   s="$(beauty_count) files zeroed" ;;
+      bass)     s=$(mnt /odm/etc/audio/hw_sound_effect_config.xml && echo on || echo "not mounted") ;;
+      props)    s=$(props_status) ;; game) s=$(game_status) ;;
+      shizuku)  s=$(pidof shizuku_server >/dev/null && echo running || echo "not running") ;;
+    esac
+    printf '%-9s ON  %s\n' $_ft "$s"
+  done
+}
+
+# boot / soft reboot entry (service.sh + boot-completed.sh): once per (kernel boot, system_server)
+boot() {
+  _i=0; until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; _i=$((_i + 1)); [ $_i -gt 300 ] && return; done
+  _ss=$(pidof system_server); [ -n "$_ss" ] || return 0
+  _bid=$(cat /proc/sys/kernel/random/boot_id)
+  for _d in "$RUN"/boot.*-*; do case "$_d" in *".$_bid."*) ;; *) rm -rf "$_d" ;; esac; done   # older boots
+  mkdir "$RUN/boot.$_bid.$_ss" 2>/dev/null || return 0   # the other entry point already did it
+  sleep 10                                                # let the launcher and SystemUI settle
+  log "boot: applying (system_server $_ss)"
+  with_lock apply_all >> "$RUN/boot.log" 2>&1
+}
+
+# one `mods` writer at a time (WebUI taps, boot apply, shell): mkdir is atomic
+with_lock() {
+  _w=0
+  until mkdir "$RUN/lock" 2>/dev/null; do
+    _w=$((_w + 1)); [ $_w -gt 120 ] && { rm -rf "$RUN/lock"; continue; }   # stale after ~60 s
+    sleep 0.5
+  done
+  "$@"; _rc=$?
+  rm -rf "$RUN/lock"; return $_rc
+}
+
+set_features() {  # on|off feature...
+  _val=$([ $1 = on ] && echo 1 || echo 0); _act=$1; shift
+  [ $# -gt 0 ] || { echo "usage: mods $_act <feature>…  (mods list)"; return 1; }
+  _hookchg=0; _cam=0
+  for _ft in "$@"; do
+    describe "$_ft" >/dev/null || { echo "mods: unknown feature '$_ft' (mods list)"; continue; }
+    set_conf "$_ft" $_val
+    case "$HOOKS" in *" $_ft "*) _hookchg=1 ;; esac
+    case $_ft in arri|frontcam) _cam=1 ;; ccblur) [ $_val = 1 ] && rm -f "$RUN/cc.trip" ;; esac
+    if [ $_val = 1 ]; then ( feature_on $_ft ); else ( feature_off $_ft ); fi
+    case "$HOOKS" in *" $_ft "*) ok $_ft "$_act" ;; *) [ $_val = 0 ] && ok $_ft off ;; esac
+  done
+  [ $_hookchg = 1 ] && watcher_start >/dev/null && ok watcher "restarted with the new choices"
+  # cameraserver carries ONE agent built from arri+frontcam: reload it so the new set takes effect
+  [ $_cam = 1 ] && { rm -f "$RUN/cs.trip"; ( cam_reload ); }
+  true
+}
+
+case "${1:-status}" in
+  status) status ;;
+  list) for _ft in $FEATURES; do printf '%-9s %-3s %s\n' $_ft "$(on $_ft && echo ON || echo off)" "$(describe $_ft)"; done ;;
+  on|off) with_lock set_features "$@" ;;
+  apply) with_lock apply_all ;;
+  boot) boot ;;
+  log) tail -n "${2:-20}" "$RUN/watch.log" ;;
+  lut) shift; lut_cmd "$@" ;;
+  bass) [ "$2" = refresh ] && with_lock bass_on force || echo "usage: mods bass refresh" ;;
+  props) [ "$2" = revert ] && props_revert || echo "props: $(props_status)" ;;
+  camreload) cam_reload ;;
+  stop) with_lock watcher_stop; echo "mods: watcher stopped (live hooks stay until each process restarts)" ;;
+  alloff)  # undo everything that can be undone live (uninstall.sh runs it only on a booted system)
+    watcher_stop
+    for _ft in $FEATURES; do on $_ft && ( feature_off $_ft ); done 2>/dev/null; true ;;
+  *) sed -n '2,13p' "$0" ;;
+esac

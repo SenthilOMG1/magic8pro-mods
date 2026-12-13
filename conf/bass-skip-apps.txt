@@ -1,0 +1,1 @@
+# Magic Bass, bass_mode=all: packages listed here are left out
