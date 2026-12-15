@@ -2,6 +2,8 @@
 # (sw3dlut/log3/ARRI_LogC3-to-Gamma24_Rec709... and ...HLG...). Both are made on the device:
 #   Rec709 = the editor's own asset assets/filters/Honor_LogC3_Rec709.dat (unzipped from its APK)
 #   HLG    = generated from ARRI's published LogC3 / AWG3 formulas (M8pTool mkhlg)
+#   looks  = optional ARRI Look Library pack ($LSTORE/looks/<ARRI name>.dat, e.g. 3110-Film-A.dat):
+#            the editor lists every log3/<name>.dat it knows (made off-device by arrilooks/mkarri.py)
 # /odm is read-only and /data is casefold f2fs (overlayfs refuses it), so the extra folder lives
 # on a small tmpfs that is overlaid on /odm/etc/camera/sw3dlut.
 SW=/odm/etc/camera/sw3dlut
@@ -26,8 +28,9 @@ logc3sw_on() {
   logc3_make || { ok logc3sw "FAILED - could not build the LUTs (video editor missing?)"; return; }
   S=$DATA/logc3sw-tmpfs
   mkdir -p "$S"
-  mnt "$S" || $NS mount -t tmpfs -o size=4m,mode=755 logc3sw "$S"
+  mnt "$S" || $NS mount -t tmpfs -o size=10m,mode=755 logc3sw "$S"
   mkdir -p "$S/log3"; cp "$LSTORE/$L709" "$LSTORE/$LHLG" "$S/log3/"
+  cp "$LSTORE"/looks/*.dat "$S/log3/" 2>/dev/null
   chmod 755 "$S" "$S/log3"; chmod 644 "$S"/log3/*; chcon -R u:object_r:vendor_configs_file:s0 "$S"
   $NS mount -t overlay logc3sw -o "lowerdir=$S:$SW" "$SW" && ok logc3sw "mounted" || ok logc3sw "FAILED (overlay)"
 }

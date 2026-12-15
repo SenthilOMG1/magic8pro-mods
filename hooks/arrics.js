@@ -15,6 +15,10 @@ const ADD = [
   [0x807a01e5, "i32", [1]],   // bitrateSupported: high / mid / low bitrate tiers
 ].concat(typeof EXTRA_CAPS !== "undefined" ? EXTRA_CAPS : []);   // extra hidden-mode tags (m8p-mods/camcaps.js)
 
+const arricsLog = new NativeFunction(Process.getModuleByName("liblog.so").getExportByName("__android_log_write"), "int", ["int", "pointer", "pointer"]);
+const ARRICS_TAG = Memory.allocUtf8String("m8p-arrics");
+const conlog = console.log.bind(console);
+console.log = m => { conlog(m); try { arricsLog(4, ARRICS_TAG, Memory.allocUtf8String(String(m))); } catch (e) { } };
 const client = Process.getModuleByName("libcamera_client.so");
 const meta = Process.getModuleByName("libcamera_metadata.so");
 const writeToParcel = client.getExportByName("_ZNK7android14CameraMetadata13writeToParcelEPNS_6ParcelE");
@@ -64,6 +68,18 @@ function readI32(buf, tag) {
   const a = [];
   for (let i = 0; i < n; i++) a.push(p.add(4 * i).readS32());
   return a;
+}
+// Gallery LogC3 LUTs in the ARRI looks list: the app lists a look only when its effect ids are in
+// these two HAL lists. GLUT_N (written in front of this file by `mods`) = how many Gallery LUTs exist;
+// ids 21001+i / 11001+i are never sent to the HAL (the painter rewrites them to plain LOGC3).
+const TAG_SDR_FX = 0x807a0039, TAG_HDR_FX = 0x807a0038;   // sdr/hdrMovieVideoEffectSupported
+const N_GLUT = typeof GLUT_N !== "undefined" ? GLUT_N : 0;
+function patchEffects(a, base) {  // append base+1..base+N_GLUT when missing; null = unchanged
+  if (!a || !N_GLUT) return null;
+  const add = [];
+  for (let i = 1; i <= N_GLUT; i++) if (a.indexOf(base + i) < 0) add.push(base + i);
+  if (a.indexOf(base + 99) < 0) add.push(base + 99);   // the "Add LUT" tile
+  return add.length ? a.concat(add) : null;
 }
 function patchZoomCap(a) {  // fill the first all-zero 9-int row; same length
   if (!a || a.length < 10) return null;
@@ -128,6 +144,10 @@ function patchStatic(self) {
     const todo = [];
     try {
       for (const a of ADD) if (!has(buf, a[0])) todo.push(a);
+      const sfIn = readI32(buf, TAG_SDR_FX);
+      if (patched < 3) console.log("arrics: sdr effects " + JSON.stringify(sfIn) + " (GLUT_N " + N_GLUT + ")");
+      const sf = patchEffects(sfIn, 21000); if (sf) todo.push([TAG_SDR_FX, "i32", sf]);
+      const hf = patchEffects(readI32(buf, TAG_HDR_FX), 11000); if (hf) todo.push([TAG_HDR_FX, "i32", hf]);
       if (lensOn()) {
         const zc = patchZoomCap(readI32(buf, TAG_ZOOM_CAP)); if (zc) todo.push([TAG_ZOOM_CAP, "i32", zc]);
         const zf = patchZoomFocus(readI32(buf, TAG_ZOOM_FOCUS)); if (zf) todo.push([TAG_ZOOM_FOCUS, "i32", zf]);

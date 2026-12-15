@@ -12,6 +12,21 @@ LUTS=$DATA/lut
 # camera name : effect id suffix : dts file look name
 VLOOKS="CLASSIC:1:classic BRAVURA:2:bravura DAZZLING:3:dazzling NOSTALGIA:4:nostalgia PURE:5:pure GLOOMY:6:gloomy FOCUS:7:focus SUNSPLASH:8:sunsplash"
 VTITLES="Classic StrongCold Vivid Soft Pure Gloomy Infrared StrongWarm"   # luttemplete folder per look, same order
+# ARRI looks (camera app titles, slot 1..8): ALEXA (= ARRI K1S1), Aesthetic, Vintage, Nostalgic, Analog,
+# Vibrant, Pastel, B&W. Their LUTs (<title>_sdr.dat / _hdr.dat, Honor LOG in) + thumbs/<title>.jpg live in
+# $DATA/lut/arri (made by the arrilooks generator); when present they replace the Pro movie looks.
+ARRI_TITLES="Alexa Film3110 Film3411 Analog3220 Analog3221 Vibrant Pastel BAndW"
+ARRI=$DATA/lut/arri
+arri_ready() { for t in $ARRI_TITLES; do [ -s "$ARRI/${t}_sdr.dat" ] && [ -s "$ARRI/${t}_hdr.dat" ] || return 1; done; }
+arri_mount() {  # ARRI look LUTs on the 8 HAL slots (sdr + hdr); a slot with your own `lut video` file wins
+  set -- $VLOOKS
+  for t in $ARRI_TITLES; do d=${1##*:}; shift
+    [ -f "$LUTS/video/$d.dat" ] && continue
+    for f in $(ls "$VLUT" 2>/dev/null | grep "^dts_mlog2_sdr_${d}_"); do bind "$ARRI/${t}_sdr.dat" "$VLUT/$f" u:object_r:vendor_configs_file:s0; done
+    for f in $(ls "$VLUT" 2>/dev/null | grep "^dts_mlog2_hdr_${d}_"); do bind "$ARRI/${t}_hdr.dat" "$VLUT/$f" u:object_r:vendor_configs_file:s0; done
+  done
+}
+arri_umount() { for f in $(ls "$VLUT" 2>/dev/null | grep "^dts_mlog2_"); do umount_all "$VLUT/$f"; done; }
 
 lut_slot_mount() {  # slot
   for d in log1 log2; do f=$ODM_LUT/$d/$1.dat; [ -f "$f" ] || continue
@@ -31,35 +46,48 @@ video_umount() { for f in $(video_files "$1"); do umount_all "$f"; done; }
 
 looks_on() {
   [ -d "$TPL" ] || { echo "no $TPL on this firmware"; return 1; }
-  mnt "$TPL" && return 0
+  mnt "$TPL" && umount_all "$TPL"
   C=$LUTS/luttemplete
   if [ ! -d "$C" ]; then   # ~50 MB, once; via a temp name so an interrupted copy is never reused
     mkdir -p "$LUTS"; rm -rf "$C.part"; cp -a "$TPL" "$C.part" && mv "$C.part" "$C" || { rm -rf "$C.part"; return 1; }
   fi
-  { echo '<?xml version="1.0" encoding="UTF-8"?>'; echo '<Config>'; echo '    <version>4.0</version>'
-    echo '    <item><title>LOGC3</title><rank>1</rank></item>'
-    i=1; for t in $VTITLES; do
-      echo "    <item><title>$t</title><sdrValue>2000$i</sdrValue><hdrValue>1000$i</hdrValue><rank>$((i + 1))</rank></item>"
-      i=$((i + 1)); done
-    echo '</Config>'; } > "$C/masterDescription.xml"
+  if arri_ready; then T=$ARRI_TITLES; else T=$VTITLES; fi
+  if on arrilut; then glut_make "$C"; else : > "$GLUT_LIST"; rm -rf "$C"/GLUT*; fi   # before the xml: it lists them
+  catalog_write "$C"
   mkdir -p "$C/LOGC3/masterLut"
   cp "$TPL"/Original/*/thumbnail_pro.jpg "$C/LOGC3/masterLut/thumbnail.jpg" 2>/dev/null
-  for t in $VTITLES; do mkdir -p "$C/$t/masterLut"; cp "$TPL/$t/8bit/thumbnail.jpg" "$C/$t/masterLut/thumbnail.jpg" 2>/dev/null; done
+  for t in $T; do mkdir -p "$C/$t/masterLut"
+    if [ -f "$ARRI/thumbs/$t.jpg" ]; then cp "$ARRI/thumbs/$t.jpg" "$C/$t/masterLut/thumbnail.jpg"
+    else cp "$TPL/$t/8bit/thumbnail.jpg" "$C/$t/masterLut/thumbnail.jpg" 2>/dev/null; fi; done
   chmod -R a+rX "$C"
   bind "$C" "$TPL" u:object_r:system_file:s0
 }
 looks_off() { umount_all "$TPL"; }
+
+catalog_write() {  # dir -> masterDescription.xml: LOGC3 + ARRI looks (+ Gallery LUTs + Add tile with arrilut)
+  # with arrilut the old Magic 8 Pro movie looks (VTITLES) are never listed, only real ARRI ones
+  if arri_ready; then _T=$ARRI_TITLES; elif on arrilut; then _T=""; else _T=$VTITLES; fi
+  { echo '<?xml version="1.0" encoding="UTF-8"?>'; echo '<Config>'; echo '    <version>4.0</version>'
+    echo '    <item><title>LOGC3</title><rank>1</rank></item>'
+    _i=1; for _t in $_T; do
+      echo "    <item><title>$_t</title><sdrValue>2000$_i</sdrValue><hdrValue>1000$_i</hdrValue><rank>$((_i + 1))</rank></item>"
+      _i=$((_i + 1)); done
+    on arrilut && glut_items $((_i + 1))
+    echo '</Config>'; } > "$1/masterDescription.xml.new" && mv "$1/masterDescription.xml.new" "$1/masterDescription.xml"
+}
 
 lut_on() {  # re-mount everything saved + the looks catalog
   n=0
   for f in "$LUTS"/*.dat; do [ -f "$f" ] || continue; s=${f##*/}; lut_slot_mount "${s%.dat}" && n=$((n + 1)); done
   for f in "$LUTS"/video/*.dat; do [ -f "$f" ] || continue; s=${f##*/}; video_mount "${s%.dat}" && n=$((n + 1)); done
   looks_on && c="looks catalog on" || c="looks catalog FAILED"
+  arri_ready && { arri_mount; c="$c, ARRI looks on the 8 video slots"; }
   ok lut "$n custom LUTs mounted, $c"
 }
 lut_off() {
   for f in "$LUTS"/*.dat; do [ -f "$f" ] || continue; s=${f##*/}; lut_slot_umount "${s%.dat}"; done
   for f in "$LUTS"/video/*.dat; do [ -f "$f" ] || continue; s=${f##*/}; video_umount "${s%.dat}"; done
+  arri_umount
   looks_off
 }
 

@@ -1,12 +1,14 @@
-// yoyo-spoof: make YOYO (com.hihonor.magicvoice) report the HONOR 600 Pro model, this process only.
+// yoyo-spoof: make YOYO (com.hihonor.magicvoice) report another Honor model, this process only.
+// Default WKL-N59 (Magic 9 Pro Max: on every 600 Pro list + the Magic 9-only tools). Override: setprop debug.yoyo.model VKP-NX9
 import Java from "frida-java-bridge";
-const MODEL = "VKP-NX9";
+let MODEL = "WKL-N59";
 const LOG = "/data/data/com.hihonor.magicvoice/cache/yoyospoof.log";
 function log(s) {
   try { const f = new File(LOG, "a"); f.write(new Date().toISOString() + " " + s + "\n"); f.close(); } catch (e) {}
 }
-const FEATS = ["stillImageEraseList", "videoEraseList", "imageLowLightEnhance", "imageEnhanceList", "chasingColorList", "imageGenerateList"];
+const FEATS = ["stillImageEraseList", "videoEraseList", "imageLowLightEnhance", "chasingColorList", "imageSkyList", "imageBackgroundList", "oldPhotoAddColorList", "oneKeyBeauty"];
 Java.perform(() => {
+  try { const o = Java.use("android.os.SystemProperties").get("debug.yoyo.model", ""); if (o) MODEL = o; } catch (e) {}
   const Build = Java.use("android.os.Build");
   log("before MODEL=" + Build.MODEL.value);
   Build.MODEL.value = MODEL;

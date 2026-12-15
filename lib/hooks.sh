@@ -32,13 +32,21 @@ stage() {
   cp "$MODDIR/lib/watcher.sh" "$RUN/"
   rm -f "$RUN"/*.js
   cp "$H/ccglass.js" "$H/yoyo-spoof.js" "$H/yoyo-chips.js" "$H/glog.js" "$H/hbcn.js" "$RUN/"
+  cp "$H/arrilut.js" "$RUN/"; glut_props   # names for arrilut.js
+  for _t in m8p-painter m8p-arrics m8p-arrilut; do setprop log.tag.$_t I; done   # Honor logd hides info lines unless the tag is enabled
   sha256sum "$H/ccglass.js" | cut -c1-16 > "$RUN/ccglass.hash"
   # cameraserver gets ONE agent: frontcam (minus the stock camera app) and/or ARRI + hidden modes
   . "$RUN/mods.conf"
   { if [ "$frontcam" = 1 ]; then
       u=$(pm list packages -U com.hihonor.camera 2>/dev/null | sed -n 's/^package:com.hihonor.camera uid:\([0-9]*\).*/\1/p')
       echo "const EXCLUDE = [${u:-0}];"; cat "$H/frontcam.js"; fi
-    [ "$arri" = 1 ] && cat "$H/camcaps.js" "$H/arrics.js"; } > "$RUN/cs.js"
+    if [ "$arri" = 1 ]; then
+      echo "const GLUT_N = $(on arrilut && echo $GLUT_SLOTS || echo 0);"; cat "$H/camcaps.js" "$H/arrics.js"
+      # painter: monitoring aids (camassist) and/or the Gallery LUT preview (arrilut), in its own scope
+      if [ "$camassist" = 1 ] || [ "$arrilut" = 1 ]; then
+        echo '(function () { try {'; cat "$H/painter.js"; echo '} catch (e) { console.log("painter load error: " + e); } })();'
+      fi
+    fi; } > "$RUN/cs.js"
   cmp -s "$MODDIR/bin/frida-inject" "$INJ" || cp "$MODDIR/bin/frida-inject" "$INJ"
   chmod 700 "$INJ"; chmod 644 "$RUN"/*.js
 }

@@ -16,13 +16,15 @@ for _src in "$MODDIR"/lib/common.sh "$MODDIR"/lib/feat-*.sh "$MODDIR"/lib/hooks.
 [ "$(id -u)" = 0 ] || { echo "mods: run as root (su -c mods ...)"; exit 1; }
 load_conf
 
-FEATURES="ccblur arri frontcam yoyo glog hiboard gallery logc3sw lut beauty bass props game shizuku"   # logc3sw before lut
-HOOKS=" ccblur arri frontcam yoyo glog hiboard "
+FEATURES="ccblur arri camassist arrilut frontcam yoyo glog hiboard gallery logc3sw lut beauty bass props game shizuku"   # logc3sw before lut
+HOOKS=" ccblur arri camassist arrilut frontcam yoyo glog hiboard "
 
 describe() {
   case $1 in
     ccblur)   echo "control centre: tiles scroll under a soft frosted edge (SystemUI hook)" ;;
     arri)     echo "stock camera: ARRI CINEMA / LogC3 mode + hidden modes (cameraserver hook)" ;;
+    camassist) echo "ARRI CINEMA monitoring aids: False Colour, Zebra, Focus Peaking in the viewfinder (cameraserver, needs arri)" ;;
+    arrilut)  echo "ARRI CINEMA: Gallery LogC3 LUTs as looks with live preview (needs arri + lut; camera app hook)" ;;
     frontcam) echo "3rd-party camera apps: front cam 30-60 fps, HQ denoise/sharpen, beauty off (cameraserver hook)" ;;
     yoyo)     echo "YOYO AI Photo Agent: extra AI photo tools (YOYO hook)" ;;
     glog)     echo "Gallery video editor: edit 60 fps LOG C3 clips (editor hook)" ;;
@@ -63,6 +65,7 @@ feature_off() {
     ccblur) setprop debug.ccglass.state off ;;                  # glass removed at the next CC layout
     yoyo) am force-stop com.hihonor.magicvoice ;; glog) am force-stop com.hihonor.videoeditor ;;
     hiboard) am force-stop com.hihonor.hiboard ;;
+    arrilut) am force-stop com.hihonor.camera ;;
     frontcam) setprop debug.frontcam.on 0 ;;    # arri/frontcam: cameraserver reloaded after the watcher restart
   esac
 }
@@ -76,7 +79,7 @@ apply_all() {
   echo "mounts:"
   for _ft in $FEATURES; do case "$HOOKS" in *" $_ft "*) continue ;; esac; on $_ft && ( feature_on $_ft ); done
   echo "hooks:"
-  rm -f "$RUN/cc.trip" "$RUN/cs.trip"     # an explicit apply re-arms tripped auto-hooks
+  rm -f "$RUN/cc.trip" "$RUN/cs.trip" "$RUN/ca.trip"     # an explicit apply re-arms tripped auto-hooks
   watcher_start
 }
 
@@ -90,6 +93,8 @@ status() {
       ccblur)   s="SystemUI $(hook_state com.android.systemui)" ;;
       arri|frontcam) s="cameraserver $(hook_state cameraserver)" ;;
       yoyo)     s="YOYO $(hook_state com.hihonor.magicvoice) (hooked when opened)" ;;
+      camassist) s="cameraserver $(hook_state cameraserver) (painter)" ;;
+      arrilut)  s="$(glut_count) Gallery LUTs, camera app $(hook_state com.hihonor.camera) (hooked when opened)" ;;
       glog)     s="video editor $(hook_state com.hihonor.videoeditor) (hooked when opened)" ;;
       hiboard)  s="one-shot each time HiBoard starts" ;;
       gallery)  s=$(gallery_status) ;; lut) s=$(lut_status) ;;
@@ -134,7 +139,7 @@ set_features() {  # on|off feature...
     describe "$_ft" >/dev/null || { echo "mods: unknown feature '$_ft' (mods list)"; continue; }
     set_conf "$_ft" $_val
     case "$HOOKS" in *" $_ft "*) _hookchg=1 ;; esac
-    case $_ft in arri|frontcam) _cam=1 ;; ccblur) [ $_val = 1 ] && rm -f "$RUN/cc.trip" ;; esac
+    case $_ft in arri|frontcam|camassist) _cam=1 ;; ccblur) [ $_val = 1 ] && rm -f "$RUN/cc.trip" ;; arrilut) _cam=1; [ $_val = 1 ] && rm -f "$RUN/ca.trip"; on lut && ( lut_on >/dev/null ) ;; esac
     if [ $_val = 1 ]; then ( feature_on $_ft ); else ( feature_off $_ft ); fi
     case "$HOOKS" in *" $_ft "*) ok $_ft "$_act" ;; *) [ $_val = 0 ] && ok $_ft off ;; esac
   done
@@ -152,6 +157,7 @@ case "${1:-status}" in
   boot) boot ;;
   log) tail -n "${2:-20}" "$RUN/watch.log" ;;
   lut) shift; lut_cmd "$@" ;;
+  glut) with_lock glut_refresh ;;   # re-read the Gallery LogC3 LUTs (the watcher runs it after an import)
   bass) [ "$2" = refresh ] && with_lock bass_on force || echo "usage: mods bass refresh" ;;
   props) [ "$2" = revert ] && props_revert || echo "props: $(props_status)" ;;
   camreload) cam_reload ;;

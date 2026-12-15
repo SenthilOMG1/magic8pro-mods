@@ -43,7 +43,8 @@ public class M8pTool {
     + "  dat2cube IN.dat OUT.cube [TITLE]\n"
     + "  compose BASE.dat IN.cube OUT.dat\n"
     + "  testlut identity|swap|mono|invert OUT.dat\n"
-    + "  mkhlg OUT.dat\n";
+    + "  mkhlg OUT.dat\n"
+    + "  glut DB_COPY OUT_DIR THUMB_SRC.jpg TEMPLATE_DIR\n";
 
   public static void main(String[] a) {
     if (a.length < 1) { System.err.print(USAGE); System.exit(2); }
@@ -60,6 +61,7 @@ public class M8pTool {
         case "compose":     need(r, 3); compose(r[0], r[1], r[2]); break;
         case "testlut":     need(r, 2); testlut(r[0], r[1]); break;
         case "mkhlg":       need(r, 1); mkhlg(r[0]); break;
+        case "glut":        need(r, 4); GlutScan.run(r[0], r[1], r[2], r[3]); break;
         default: System.err.print(USAGE); System.exit(2);
       }
       System.out.flush();

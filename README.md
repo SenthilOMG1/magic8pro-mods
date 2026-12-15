@@ -14,6 +14,8 @@ Your choices are applied immediately and again at every boot, including after a 
 |---|---|---|
 | `ccblur` | Control centre tiles scroll under a soft frosted edge, like Settings does | SystemUI hook |
 | `arri` | ARRI CINEMA / LogC3 mode and lenses in the stock camera, plus hidden camera modes (AI Movie, Smart Zoom, Video Track, star time-lapse) | cameraserver hook |
+| `camassist` | ARRI CINEMA monitoring aids that actually draw: False Colour, Zebra and Focus Peaking painted into the viewfinder on the GPU (needs `arri`) | cameraserver hook |
+| `arrilut` | The Gallery editor's LogC3 LUTs as ARRI CINEMA looks, previewed live in the viewfinder, plus an *Add LUT* tile that opens Gallery's LUT import page. The recording stays clean LogC3, so the look is a monitoring LUT you apply later in Gallery (needs `arri` + `lut`) | cameraserver + camera app hooks |
 | `frontcam` | In third-party camera apps (Instagram, Snapchat, video calls…): front camera at 30–60 fps, high-quality denoise/sharpening, beauty off | cameraserver hook |
 | `yoyo` | Extra tools in the YOYO AI Photo Agent | YOYO hook |
 | `glog` | Lets the Gallery video editor edit 60 fps LOG C3 clips | editor hook |
@@ -68,7 +70,8 @@ runs after a soft reboot, which restarts Android but not the kernel and kills ev
 - The watcher never injects into a process that already holds the agent. Two copies of the same hooks recurse and crash the process.
 - **SystemUI**: the hook waits 15 s after SystemUI starts. If SystemUI restarts within 5 minutes of a hook, the watcher stops hooking it until `mods apply`. Repeated SystemUI crashes would trigger Android's rescue party.
 - **cameraserver**: it is only injected while no camera is streaming. Two quick restarts after a hook switch it off.
-- **Apps** (YOYO, video editor) are only injected while they are in front and not frozen.
+- **Apps** (YOYO, video editor, camera) are only injected while they are in front and not frozen. Two camera crashes within 60 s of the `arrilut` hook switch it off until `mods apply`.
+- The camera app hook (`arrilut`) uses class names of HONOR Camera 171.0.10.708. On another version it may find nothing; the Gallery LUTs then simply do not appear.
 - **Untested firmware**: `ccblur`, `arri` and `frontcam` stay off unless you set `allow_untested=1` in `/data/adb/m8p-mods/mods.conf`.
 - **Uninstalling** undoes every mount and prop, then deletes `/data/adb/m8p-mods`.
 

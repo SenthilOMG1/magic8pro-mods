@@ -5,7 +5,8 @@
 #   SystemUI      <- ccglass.js            (ccblur)    ⎫ eternalized frida-inject (-e): the hook
 #   cameraserver  <- cs.js (frontcam+arri) (frontcam)  ⎬ lives inside the process and dies with it,
 #   YOYO          <- yoyo-spoof + chips    (yoyo)      ⎪ so this loop re-injects into every new pid.
-#   videoeditor   <- glog.js               (glog)      ⎭
+#   videoeditor   <- glog.js               (glog)      ⎪
+#   camera app    <- arrilut.js            (arrilut)   ⎭ Gallery LUT names in the ARRI looks list
 #   HiBoard       <- hbcn.js               (hiboard)   one-shot field write (no -e, nothing stays
 #                    injected): lets a Chinese Honor ID past global HiBoard's RU/KZ/BY/TR account list.
 #
@@ -17,13 +18,13 @@
 #    hook crashed it and stop hooking SystemUI until the next `mods apply` (5 fast SystemUI
 #    crashes = rescue-party reboot = temporary root gone).
 #  * cameraserver: only injected while no camera is streaming; 2 restarts within 60 s of our hook
-#    trips it off the same way.
+#    trips it off the same way. Camera app (arrilut): the same 2-strikes-in-60-s rule.
 D=/data/local/tmp/mods; INJ=$D/fi; LOG=$D/watch.log
 . $D/mods.conf          # merged config staged by `mods` (module defaults + user choices)
 echo $$ > $D/watch.pid
 echo -1000 > /proc/$$/oom_score_adj 2>/dev/null   # never a low-memory-killer victim
 log() { echo "$(date '+%F %T') $*" >> $LOG; }
-log "watcher $$ started (ccblur=$ccblur arri=$arri frontcam=$frontcam yoyo=$yoyo glog=$glog hiboard=$hiboard)"
+log "watcher $$ started (ccblur=$ccblur arri=$arri frontcam=$frontcam yoyo=$yoyo glog=$glog hiboard=$hiboard camassist=$camassist arrilut=$arrilut)"
 
 now() { read u _ < /proc/uptime; echo ${u%.*}; }
 hooked() { grep -q frida-agent /proc/$1/maps 2>/dev/null; }
@@ -49,7 +50,9 @@ cc_seen=""; cc_at=0; cc_ready=0; cc_trip=0
 cs_seen=""; cs_at=0; cs_ready=0; cs_trip=0; cs_strikes=0; cs_next=0
 yv_seen=""; yv_try=0
 ve_seen=""; ve_try=0
+ca_seen=""; ca_try=0; ca_at=0; ca_strikes=0; ca_trip=0
 hb_seen=""; hb_try=0; hb_ready=0; hb_pend=0
+gl_at=0; gl_last=""; GLDIR=/data/media/0/Android/data/com.hihonor.aimage.agent/files/materials/ai_lut_matchs
 [ "$arri" = 1 -o "$frontcam" = 1 ] && camhook=1 || camhook=0
 ss_seen=""   # system_server pid: when it changes it was a soft reboot, not a crash of our hooks
 # trips and the last SystemUI hook survive watcher restarts (`mods on|off` restarts the watcher);
@@ -57,14 +60,16 @@ ss_seen=""   # system_server pid: when it changes it was a soft reboot, not a cr
 BID=$(cat /proc/sys/kernel/random/boot_id)
 [ "$(cat $D/cc.trip 2>/dev/null)" = "$BID" ] && { cc_trip=1; log "SystemUI auto-hook stays OFF (tripped earlier this boot)"; }
 [ "$(cat $D/cs.trip 2>/dev/null)" = "$BID" ] && { cs_trip=1; log "cameraserver auto-hook stays OFF (tripped earlier this boot)"; }
+[ "$(cat $D/ca.trip 2>/dev/null)" = "$BID" ] && { ca_trip=1; log "camera app (arrilut) auto-hook stays OFF (tripped earlier this boot)"; }
 if read -r cb cp ct < $D/cc.at 2>/dev/null && [ "$cb" = "$BID" ]; then cc_seen=$cp; cc_at=$ct; cc_ready=0; fi
 
 while :; do
   t=$(now)
   set -- $(ps -A -o PID=,NAME= | awk '$2=="com.android.systemui"{s=$1} $2=="cameraserver"{c=$1}
       $2=="com.hihonor.magicvoice"{y=$1} $2=="com.hihonor.videoeditor"{v=$1} $2=="com.hihonor.hiboard"{h=$1}
-      END{print (s?s:"-"),(c?c:"-"),(y?y:"-"),(v?v:"-"),(h?h:"-")}')
-  sui=$1; cs=$2; yv=$3; ve=$4; hb=$5
+      $2=="com.hihonor.camera"{k=$1}
+      END{print (s?s:"-"),(c?c:"-"),(y?y:"-"),(v?v:"-"),(h?h:"-"),(k?k:"-")}')
+  sui=$1; cs=$2; yv=$3; ve=$4; hb=$5; ca=$6
   ss=$(pidof system_server)
   if [ -n "$ss_seen" ] && [ "$ss" != "$ss_seen" ]; then
     log "soft reboot (system_server $ss_seen -> $ss): restarts not counted as hook crashes"
@@ -152,6 +157,24 @@ while :; do
     fi
   fi
 
+  # --- stock camera app: Gallery LUT names in the ARRI looks list ---
+  if [ "$arrilut" = 1 ] && [ $ca_trip = 0 ] && [ "$ca" != - ]; then
+    if [ "$ca" != "$ca_seen" ]; then
+      if [ $ca_at -gt 0 ] && [ $((t - ca_at)) -lt 60 ]; then   # the hooked camera died soon after
+        ca_strikes=$((ca_strikes + 1)); log "camera app restarted $((t - ca_at)) s after arrilut (strike $ca_strikes)"
+        [ $ca_strikes -ge 2 ] && { ca_trip=1; echo "$BID" > $D/ca.trip; log "camera app auto-hook OFF until 'mods apply'"; }
+      fi
+      ca_seen=$ca; ca_try=3; ca_at=0
+    fi
+    if [ $ca_trip = 0 ] && [ $ca_try -gt 0 ] && focused $ca; then
+      if hooked $ca; then ca_try=0
+      else
+        ca_try=$((ca_try - 1)); ca_at=$t   # set first: a crash DURING injection counts too
+        inject $ca arrilut.js && { ca_try=0; log "camera app $ca hooked (arrilut)"; }
+      fi
+    fi
+  fi
+
   # --- HiBoard (home left screen): accept a Chinese Honor ID ---
   # runs frida-inject in the background (no -e: it stays attached until its timeout, then unloads);
   # success = the script's "HBCN done pid <pid>" line in HiBoard's cache log.
@@ -169,6 +192,18 @@ while :; do
           ( timeout 8 $INJ -p $hb -s $D/hbcn.js </dev/null >/dev/null 2>&1 & )
         else hb_ready=$((t + 2)); fi
       fi
+    fi
+  fi
+
+  # --- Gallery LUT import: re-read the LUTs once the image agent's DB has settled ---
+  if [ "$arrilut" = 1 ] && [ $((t - gl_at)) -ge 3 ]; then
+    gl_at=$t
+    st=$(ls -R $GLDIR 2>/dev/null | cksum | cut -d' ' -f1)   # same stamp as glut_db_stamp
+    if [ -n "$st" ] && [ "$st" != "$(cat /data/adb/m8p-mods/glut.stamp 2>/dev/null)" ]; then
+      if [ "$st" = "$gl_last" ]; then   # unchanged for 3 s: the import is done
+        log "Gallery LUTs changed - refreshing"
+        /data/adb/modules/m8p-mods/bin/mods glut >> $LOG 2>&1; gl_last=""
+      else gl_last=$st; fi
     fi
   fi
 
