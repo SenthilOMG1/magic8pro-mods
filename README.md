@@ -20,6 +20,7 @@ Your choices are applied immediately and again at every boot, including after a 
 | `yoyo` | Extra tools in the YOYO AI Photo Agent | YOYO hook |
 | `glog` | Lets the Gallery video editor edit 60 fps LOG C3 clips | editor hook |
 | `hiboard` | Lets the HiBoard left screen sign in with a Chinese HONOR ID | one-shot HiBoard hook |
+| `bprisk` | Shows the Honor Health *Blood pressure risk* assessment card (Honor watches) in countries HONOR has not enabled it for. Not a medical device or diagnosis: HONOR may not offer it in your country for regulatory reasons | Honor Health hook |
 | `gallery` | Gallery Image-to-Video 2.0, live-photo eraser, live-photo collage matting | patched config mount |
 | `lut` | Your own `.cube` LUTs as stock-camera photo filters and video looks, plus the ARRI looks catalog | file mounts |
 | `logc3sw` | The LogC3 → Rec709 / HLG LUTs the Gallery editor needs for LOG clips | overlay mount |

@@ -6,7 +6,8 @@
 #   cameraserver  <- cs.js (frontcam+arri) (frontcam)  ⎬ lives inside the process and dies with it,
 #   YOYO          <- yoyo-spoof + chips    (yoyo)      ⎪ so this loop re-injects into every new pid.
 #   videoeditor   <- glog.js               (glog)      ⎪
-#   camera app    <- arrilut.js            (arrilut)   ⎭ Gallery LUT names in the ARRI looks list
+#   camera app    <- arrilut.js            (arrilut)   ⎪ Gallery LUT names in the ARRI looks list
+#   Honor Health  <- bprisk.js             (bprisk)    ⎭ Blood pressure risk card in any country
 #   HiBoard       <- hbcn.js               (hiboard)   one-shot field write (no -e, nothing stays
 #                    injected): lets a Chinese Honor ID past global HiBoard's RU/KZ/BY/TR account list.
 #
@@ -19,12 +20,15 @@
 #    crashes = rescue-party reboot = temporary root gone).
 #  * cameraserver: only injected while no camera is streaming; 2 restarts within 60 s of our hook
 #    trips it off the same way. Camera app (arrilut): the same 2-strikes-in-60-s rule.
+#  * Honor Health (bprisk): only once the process is 12 s old. Injected during its startup burst,
+#    ART's GC suspend-all deadlocked with the new agent -> input ANR ~5 s later (12-21, twice).
+#    Same 2-strikes-in-60-s trip on top.
 D=/data/local/tmp/mods; INJ=$D/fi; LOG=$D/watch.log
 . $D/mods.conf          # merged config staged by `mods` (module defaults + user choices)
 echo $$ > $D/watch.pid
 echo -1000 > /proc/$$/oom_score_adj 2>/dev/null   # never a low-memory-killer victim
 log() { echo "$(date '+%F %T') $*" >> $LOG; }
-log "watcher $$ started (ccblur=$ccblur arri=$arri frontcam=$frontcam yoyo=$yoyo glog=$glog hiboard=$hiboard camassist=$camassist arrilut=$arrilut)"
+log "watcher $$ started (ccblur=$ccblur arri=$arri frontcam=$frontcam yoyo=$yoyo glog=$glog bprisk=$bprisk hiboard=$hiboard camassist=$camassist arrilut=$arrilut)"
 
 now() { read u _ < /proc/uptime; echo ${u%.*}; }
 hooked() { grep -q frida-agent /proc/$1/maps 2>/dev/null; }
@@ -50,6 +54,7 @@ cc_seen=""; cc_at=0; cc_ready=0; cc_trip=0
 cs_seen=""; cs_at=0; cs_ready=0; cs_trip=0; cs_strikes=0; cs_next=0
 yv_seen=""; yv_try=0
 ve_seen=""; ve_try=0
+hh_seen=""; hh_try=0; hh_ready=0; hh_at=0; hh_strikes=0; hh_trip=0
 ca_seen=""; ca_try=0; ca_at=0; ca_strikes=0; ca_trip=0
 hb_seen=""; hb_try=0; hb_ready=0; hb_pend=0
 gl_at=0; gl_last=""; GLDIR=/data/media/0/Android/data/com.hihonor.aimage.agent/files/materials/ai_lut_matchs
@@ -61,15 +66,16 @@ BID=$(cat /proc/sys/kernel/random/boot_id)
 [ "$(cat $D/cc.trip 2>/dev/null)" = "$BID" ] && { cc_trip=1; log "SystemUI auto-hook stays OFF (tripped earlier this boot)"; }
 [ "$(cat $D/cs.trip 2>/dev/null)" = "$BID" ] && { cs_trip=1; log "cameraserver auto-hook stays OFF (tripped earlier this boot)"; }
 [ "$(cat $D/ca.trip 2>/dev/null)" = "$BID" ] && { ca_trip=1; log "camera app (arrilut) auto-hook stays OFF (tripped earlier this boot)"; }
+[ "$(cat $D/hh.trip 2>/dev/null)" = "$BID" ] && { hh_trip=1; log "Honor Health (bprisk) auto-hook stays OFF (tripped earlier this boot)"; }
 if read -r cb cp ct < $D/cc.at 2>/dev/null && [ "$cb" = "$BID" ]; then cc_seen=$cp; cc_at=$ct; cc_ready=0; fi
 
 while :; do
   t=$(now)
   set -- $(ps -A -o PID=,NAME= | awk '$2=="com.android.systemui"{s=$1} $2=="cameraserver"{c=$1}
       $2=="com.hihonor.magicvoice"{y=$1} $2=="com.hihonor.videoeditor"{v=$1} $2=="com.hihonor.hiboard"{h=$1}
-      $2=="com.hihonor.camera"{k=$1}
-      END{print (s?s:"-"),(c?c:"-"),(y?y:"-"),(v?v:"-"),(h?h:"-"),(k?k:"-")}')
-  sui=$1; cs=$2; yv=$3; ve=$4; hb=$5; ca=$6
+      $2=="com.hihonor.camera"{k=$1} $2=="com.hihonor.health"{m=$1}
+      END{print (s?s:"-"),(c?c:"-"),(y?y:"-"),(v?v:"-"),(h?h:"-"),(k?k:"-"),(m?m:"-")}')
+  sui=$1; cs=$2; yv=$3; ve=$4; hb=$5; ca=$6; hh=$7
   ss=$(pidof system_server)
   if [ -n "$ss_seen" ] && [ "$ss" != "$ss_seen" ]; then
     log "soft reboot (system_server $ss_seen -> $ss): restarts not counted as hook crashes"
@@ -153,6 +159,24 @@ while :; do
       else
         ve_try=$((ve_try - 1)); sleep 0.5
         inject $ve glog.js && { ve_try=0; log "video editor $ve hooked"; }
+      fi
+    fi
+  fi
+
+  # --- Honor Health: Blood pressure risk card (main process only; :communication keeps the watch) ---
+  if [ "$bprisk" = 1 ] && [ $hh_trip = 0 ] && [ "$hh" != - ]; then
+    if [ "$hh" != "$hh_seen" ]; then
+      if [ $hh_at -gt 0 ] && [ $((t - hh_at)) -lt 60 ]; then   # the hooked Health died soon after
+        hh_strikes=$((hh_strikes + 1)); log "Honor Health restarted $((t - hh_at)) s after bprisk (strike $hh_strikes)"
+        [ $hh_strikes -ge 2 ] && { hh_trip=1; echo "$BID" > $D/hh.trip; log "Honor Health auto-hook OFF until 'mods apply'"; }
+      fi
+      hh_seen=$hh; hh_try=3; hh_at=0; hh_ready=$((t + 12))   # /proc starttime is unreliable here: count from first sight
+    fi
+    if [ $hh_trip = 0 ] && [ $hh_try -gt 0 ] && [ $t -ge $hh_ready ] && focused $hh; then
+      if hooked $hh; then hh_try=0
+      else
+        hh_try=$((hh_try - 1)); hh_at=$t   # set first: an ANR right after injecting counts too
+        inject $hh bprisk.js && { hh_try=0; log "Honor Health $hh hooked (bprisk)"; }
       fi
     fi
   fi

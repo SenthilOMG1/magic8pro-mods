@@ -31,9 +31,9 @@ stage() {
   stage_conf
   cp "$MODDIR/lib/watcher.sh" "$RUN/"
   rm -f "$RUN"/*.js
-  cp "$H/ccglass.js" "$H/yoyo-spoof.js" "$H/yoyo-chips.js" "$H/glog.js" "$H/hbcn.js" "$RUN/"
+  cp "$H/ccglass.js" "$H/yoyo-spoof.js" "$H/yoyo-chips.js" "$H/glog.js" "$H/hbcn.js" "$H/bprisk.js" "$RUN/"
   cp "$H/arrilut.js" "$RUN/"; glut_props   # names for arrilut.js
-  for _t in m8p-painter m8p-arrics m8p-arrilut; do setprop log.tag.$_t I; done   # Honor logd hides info lines unless the tag is enabled
+  for _t in m8p-painter m8p-arrics m8p-arrilut m8p-bprisk; do setprop log.tag.$_t I; done   # Honor logd hides info lines unless the tag is enabled
   sha256sum "$H/ccglass.js" | cut -c1-16 > "$RUN/ccglass.hash"
   # cameraserver gets ONE agent: frontcam (minus the stock camera app) and/or ARRI + hidden modes
   . "$RUN/mods.conf"

@@ -13,4 +13,5 @@ $FC apps/chips.js   -o ../hooks/yoyo-chips.js
 $FC apps/glog.js    -o ../hooks/glog.js
 $FC apps/hbcn.js    -o ../hooks/hbcn.js
 $FC apps/arrilut.js -o ../hooks/arrilut.js
+$FC apps/bprisk.js  -o ../hooks/bprisk.js
 ls -l ../hooks

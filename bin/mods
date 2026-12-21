@@ -16,8 +16,8 @@ for _src in "$MODDIR"/lib/common.sh "$MODDIR"/lib/feat-*.sh "$MODDIR"/lib/hooks.
 [ "$(id -u)" = 0 ] || { echo "mods: run as root (su -c mods ...)"; exit 1; }
 load_conf
 
-FEATURES="ccblur arri camassist arrilut frontcam yoyo glog hiboard gallery logc3sw lut beauty bass props game shizuku"   # logc3sw before lut
-HOOKS=" ccblur arri camassist arrilut frontcam yoyo glog hiboard "
+FEATURES="ccblur arri camassist arrilut frontcam yoyo glog bprisk hiboard gallery logc3sw lut beauty bass props game shizuku"   # logc3sw before lut
+HOOKS=" ccblur arri camassist arrilut frontcam yoyo glog bprisk hiboard "
 
 describe() {
   case $1 in
@@ -29,6 +29,7 @@ describe() {
     yoyo)     echo "YOYO AI Photo Agent: extra AI photo tools (YOYO hook)" ;;
     glog)     echo "Gallery video editor: edit 60 fps LOG C3 clips (editor hook)" ;;
     hiboard)  echo "HiBoard left screen: allow signing in with a Chinese HONOR ID" ;;
+    bprisk)   echo "Honor Health: Blood pressure risk assessment card in every country (Honor Health hook)" ;;
     gallery)  echo "Gallery: Image-to-Video 2.0, live-photo eraser, live-photo collage" ;;
     lut)      echo "camera: your own photo/video LUTs + ARRI looks catalog (mods lut help)" ;;
     logc3sw)  echo "Gallery editor: LogC3 -> Rec709 / HLG LUTs it needs for LOG clips" ;;
@@ -79,7 +80,7 @@ apply_all() {
   echo "mounts:"
   for _ft in $FEATURES; do case "$HOOKS" in *" $_ft "*) continue ;; esac; on $_ft && ( feature_on $_ft ); done
   echo "hooks:"
-  rm -f "$RUN/cc.trip" "$RUN/cs.trip" "$RUN/ca.trip"     # an explicit apply re-arms tripped auto-hooks
+  rm -f "$RUN/cc.trip" "$RUN/cs.trip" "$RUN/ca.trip" "$RUN/hh.trip"     # an explicit apply re-arms tripped auto-hooks
   watcher_start
 }
 
@@ -97,6 +98,7 @@ status() {
       arrilut)  s="$(glut_count) Gallery LUTs, camera app $(hook_state com.hihonor.camera) (hooked when opened)" ;;
       glog)     s="video editor $(hook_state com.hihonor.videoeditor) (hooked when opened)" ;;
       hiboard)  s="one-shot each time HiBoard starts" ;;
+      bprisk)   s="Honor Health $(hook_state com.hihonor.health) (hooked when opened)" ;;
       gallery)  s=$(gallery_status) ;; lut) s=$(lut_status) ;;
       logc3sw)  s=$(mnt /odm/etc/camera/sw3dlut && echo mounted || echo "not mounted") ;;
       beauty)   s="$(beauty_count) files zeroed" ;;
@@ -139,7 +141,7 @@ set_features() {  # on|off feature...
     describe "$_ft" >/dev/null || { echo "mods: unknown feature '$_ft' (mods list)"; continue; }
     set_conf "$_ft" $_val
     case "$HOOKS" in *" $_ft "*) _hookchg=1 ;; esac
-    case $_ft in arri|frontcam|camassist) _cam=1 ;; ccblur) [ $_val = 1 ] && rm -f "$RUN/cc.trip" ;; arrilut) _cam=1; [ $_val = 1 ] && rm -f "$RUN/ca.trip"; on lut && ( lut_on >/dev/null ) ;; esac
+    case $_ft in arri|frontcam|camassist) _cam=1 ;; ccblur) [ $_val = 1 ] && rm -f "$RUN/cc.trip" ;; bprisk) [ $_val = 1 ] && rm -f "$RUN/hh.trip" ;; arrilut) _cam=1; [ $_val = 1 ] && rm -f "$RUN/ca.trip"; on lut && ( lut_on >/dev/null ) ;; esac
     if [ $_val = 1 ]; then ( feature_on $_ft ); else ( feature_off $_ft ); fi
     case "$HOOKS" in *" $_ft "*) ok $_ft "$_act" ;; *) [ $_val = 0 ] && ok $_ft off ;; esac
   done
